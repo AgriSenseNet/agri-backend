@@ -1,13 +1,14 @@
-# app/services/socket_service.py
+# setting up real-time communication between your backend and frontend using WebSockets
  
 import socketio
  
 sio = socketio.AsyncServer(
-    async_mode="asgi",
+    async_mode="asgi",          #create a socket.io server instance.
     cors_allowed_origins=["http://localhost:5173"],
 )
-socket_app = socketio.ASGIApp(sio)
- 
+socket_app = socketio.ASGIApp(sio)  #Wrap the server with ASGI server
+
+
  
 @sio.event
 async def connect(sid, environ):
