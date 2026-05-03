@@ -1,4 +1,4 @@
-# app/routes/weather.py — replace entire file
+
  
 from fastapi import APIRouter, Depends, HTTPException
 import httpx
@@ -6,12 +6,12 @@ from app.middleware.auth import get_current_user
  
 router = APIRouter(prefix="/api/weather", tags=["Weather"])
  
-OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
+OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"   #Free weather API
  
  
 @router.get("/forecast")
 async def get_forecast(
-    lat: float = 50.48,
+    lat: float = 50.48,         #default coordinates for a farm in Germany. In a real app, you would get these from the frontend based on the farm location.
     lon: float = 8.27,
     user: dict = Depends(get_current_user),
 ):
@@ -20,7 +20,7 @@ async def get_forecast(
     C2 does not expose weather — they consume it internally.
     """
     try:
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient() as client:       #This is used to send HTTP requests (like a browser)
             response = await client.get(OPEN_METEO_URL, params={
                 "latitude": lat,
                 "longitude": lon,
