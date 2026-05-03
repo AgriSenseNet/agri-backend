@@ -1,10 +1,8 @@
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from app.config.settings import settings
 from app.services.socket_service import socket_app
 from prometheus_fastapi_instrumentator import Instrumentator
-from app.routes import sensors, irrigation, analytics, weather, alerts
 from app.services.kafka_consumer import start_kafka, stop_kafka
 from app.routes import sensors, irrigation, analytics, weather, alerts, growth, water_stress, satellite
 
@@ -34,8 +32,8 @@ Instrumentator().instrument(app).expose(app, endpoint="/metrics")
 
 app.add_middleware (
     CORSMiddleware,
-    allow_origins=[settings.frontend_url],
-    allow_credentials=True,
+    allow_origins=["*"],
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
