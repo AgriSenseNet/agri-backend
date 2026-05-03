@@ -1,0 +1,57 @@
+from contextlib import asynccontextmanager
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from app.config.settings import settings
+from app.services.socket_service import socket_app
+from prometheus_fastapi_instrumentator import Instrumentator
+from app.routes import sensors, irrigation, analytics, weather, alerts
+from app.services.kafka_consumer import start_kafka, stop_kafka
+from app.routes import sensors, irrigation, analytics, weather, alerts, growth, water_stress, satellite
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    #__Startup__
+    print("starting backend")
+    await start_kafka()   
+    #kafka startup will go here
+    yield      #Server runs and handles requests here
+
+    #__Shutdown__
+    print("shutting down backend")
+    await stop_kafka()
+    #kafka shutdown will go here
+
+
+app = FastAPI(
+    title="Smart Agriculture Backend",
+    description="BFF for smart agriculture system",
+    version="1.0.0",
+    lifespan=lifespan,
+)
+
+Instrumentator().instrument(app).expose(app, endpoint="/metrics")
+
+app.add_middleware (
+    CORSMiddleware,
+    allow_origins=[settings.frontend_url],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+@app.get("/health")
+async def health_check():
+    return {"status": "ok"} 
+
+app.include_router(sensors.router)
+app.include_router(irrigation.router)
+app.include_router(analytics.router)
+app.include_router(weather.router)
+app.include_router(alerts.router)
+app.include_router(growth.router)
+app.include_router(water_stress.router)
+app.include_router(satellite.router)
+
+app.mount("/socket.io", socket_app)
+

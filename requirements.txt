@@ -1,0 +1,9 @@
+# requirements.txt
+fastapi==0.115.6
+uvicorn[standard]==0.34.0       #fast ASGI server used to run Python web apps, handles incoming HTTP/WebSocket requests and runs the async Python app
+aiokafka==0.11.0
+python-socketio[asyncio]==5.12.1
+httpx==0.28.1
+pydantic-settings==2.7.1        #a small library used to manage application configuration and environment variables in Python projects
+prometheus-fastapi-instrumentator==7.0.2 #a Python library that automatically adds Prometheus metrics monitoring to a FastAPI application
+
