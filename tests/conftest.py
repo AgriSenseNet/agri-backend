@@ -1,34 +1,53 @@
 # tests/conftest.py
- 
+
+import os
+import sys
+from pathlib import Path
+
 import pytest
-from httpx import AsyncClient, ASGITransport
-from app.main import app
- 
- 
+import pytest_asyncio
+from httpx import ASGITransport, AsyncClient
+
+# Ensure `agri-backend/` is on sys.path so `import app.*` works when pytest runs
+BACKEND_ROOT = Path(__file__).resolve().parents[1]
+if str(BACKEND_ROOT) not in sys.path:
+    sys.path.insert(0, str(BACKEND_ROOT))
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _test_env():
+    """
+    Global test environment:
+    - Disable Kafka startup via app lifespan
+    - Force mock auth (Settings reads env vars)
+    """
+    os.environ.setdefault("TESTING", "1")
+    os.environ.setdefault("AUTH_MODE", "mock")
+    yield
+
+
 @pytest.fixture
 def client():
-    """
-    A test client that calls your FastAPI app directly
-    (no real HTTP server needed).
-    """
+    """Sync test client that calls the FastAPI app directly."""
     from fastapi.testclient import TestClient
-    # Force mock auth for all tests
-    import os
-    os.environ["AUTH_MODE"] = "mock"
+    from app.main import app
+
     return TestClient(app)
- 
- 
-@pytest.fixture
+
+
+@pytest_asyncio.fixture
 async def async_client():
-    """Async version of the test client for async tests."""
+    """Async test client for async route tests."""
+    from app.main import app
+
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
         yield ac
- 
- 
+
+
 @pytest.fixture
 def mock_zone_data():
-    """Sample zone data matching C1's Kafka message format."""
+    """Sample zone data matching the Kafka message format."""
     return {
         "zone": "zone1",
         "sensor": "soil_moisture",
@@ -36,9 +55,9 @@ def mock_zone_data():
         "unit": "%",
         "ts": 1746172800000,
     }
- 
- 
+
+
 @pytest.fixture
 def mock_token():
-    """A fake JWT token for testing auth (when in mock mode, any string works)."""
+    """Fake JWT header value (mock auth ignores it)."""
     return "Bearer fake-test-token-12345"

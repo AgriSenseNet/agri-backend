@@ -5,19 +5,22 @@ from app.services.socket_service import socket_app
 from prometheus_fastapi_instrumentator import Instrumentator
 from app.services.kafka_consumer import start_kafka, stop_kafka
 from app.routes import sensors, irrigation, analytics, weather, alerts, growth, water_stress, satellite
+import os
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     #__Startup__
     print("starting backend")
-    await start_kafka()   
+    if os.getenv("TESTING") != "1":
+        await start_kafka()
     #kafka startup will go here
     yield      #Server runs and handles requests here
 
     #__Shutdown__
     print("shutting down backend")
-    await stop_kafka()
+    if os.getenv("TESTING") != "1":
+        await stop_kafka()
     #kafka shutdown will go here
 
 

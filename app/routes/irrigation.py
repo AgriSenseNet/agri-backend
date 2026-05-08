@@ -14,6 +14,35 @@ from app.services.c2_proxy import call_c2
 
 router = APIRouter(prefix="/api/irrigation", tags=["Irrigation"])
 #grouped routes related to irrigation. All routes here will start with /api/irrigation and in docs they appear under the tag "Irrigation".
+
+# In-memory mock zones (sufficient for backend demo + tests)
+_ZONES = [
+    IrrigationZone(id=1, name="Zone 1", status="idle", moisture=35.0, duration=15, last_watered="unknown"),
+    IrrigationZone(id=2, name="Zone 2", status="idle", moisture=40.0, duration=15, last_watered="unknown"),
+    IrrigationZone(id=3, name="Zone 3", status="idle", moisture=30.0, duration=15, last_watered="unknown"),
+    IrrigationZone(id=4, name="Zone 4", status="idle", moisture=45.0, duration=15, last_watered="unknown"),
+]
+
+
+@router.get("/zones")
+async def get_zones(user: dict = Depends(get_current_user)):
+    """Return a list of irrigation zones (mock)."""
+    return {"zones": [z.model_dump() for z in _ZONES]}
+
+
+@router.post("/trigger")
+async def trigger_irrigation(
+    req: TriggerRequest,
+    user: dict = Depends(get_current_user),
+):
+    """Toggle irrigation status for a zone (mock)."""
+    for idx, z in enumerate(_ZONES):
+        if z.id == req.zone_id:
+            new_status = "active" if z.status != "active" else "idle"
+            updated = z.model_copy(update={"status": new_status})
+            _ZONES[idx] = updated
+            return {"zone": updated.model_dump()}
+    raise HTTPException(status_code=404, detail=f"Zone {req.zone_id} not found")
  
 @router.post("/recommendation")
 async def get_recommendation(
