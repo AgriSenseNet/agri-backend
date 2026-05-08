@@ -84,3 +84,14 @@ class TestIrrigationIntegration:
         )
         assert response.status_code == 404
 
+
+class TestAlertsIntegration:
+    def test_trigger_irrigation_creates_alert(self, client):
+        # Trigger should create an irrigation alert in the in-memory alert store
+        client.post("/api/irrigation/trigger", json={"zone_id": 1})
+        resp = client.get("/api/alerts")
+        assert resp.status_code == 200
+        alerts = resp.json()["alerts"]
+        assert isinstance(alerts, list)
+        assert any(a.get("type") == "irrigation_change" for a in alerts)
+

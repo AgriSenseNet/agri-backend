@@ -12,3 +12,7 @@ class IrrigationZone(BaseModel):        #the current state of one irrigation zon
 class TriggerRequest(BaseModel):        #this represents what the frontend sends when a user triggers irrigation.
     """POST body for toggling irrigation """
     zone_id: int
+
+    # Optional fields accepted for client compatibility (web/mobile)
+    action: str | None = None
+    reason: str | None = None

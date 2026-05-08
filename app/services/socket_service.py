@@ -4,7 +4,8 @@ import socketio
  
 sio = socketio.AsyncServer(
     async_mode="asgi",          #create a socket.io server instance.
-    cors_allowed_origins=["http://localhost:5173"],
+    # Allow web + mobile clients in dev. Production should restrict this.
+    cors_allowed_origins="*",
 )
 socket_app = socketio.ASGIApp(sio)  #Wrap the server with ASGI server
 
@@ -27,3 +28,13 @@ async def disconnect(sid):
 async def broadcast_sensor_update(zone_data: dict):
     """Send an updated zone state to ALL connected clients."""
     await sio.emit("sensor:update", zone_data)
+
+
+async def broadcast_alert_new(alert: dict):
+    """Broadcast a newly created alert to all clients."""
+    await sio.emit("alert:new", alert)
+
+
+async def broadcast_irrigation_update(payload: dict):
+    """Broadcast irrigation zone updates to all clients."""
+    await sio.emit("irrigation:update", payload)

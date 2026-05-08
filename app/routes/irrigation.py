@@ -11,6 +11,8 @@ from app.models.irrigation import IrrigationZone, TriggerRequest
 
 from app.services.c2_proxy import call_c2
 #call_c2 is just a function that forwards requests your request to another service (C2) and brings back the answer.
+from app.services.socket_service import broadcast_irrigation_update
+from app.services.alert_service import create_alert
 
 router = APIRouter(prefix="/api/irrigation", tags=["Irrigation"])
 #grouped routes related to irrigation. All routes here will start with /api/irrigation and in docs they appear under the tag "Irrigation".
@@ -38,10 +40,24 @@ async def trigger_irrigation(
     """Toggle irrigation status for a zone (mock)."""
     for idx, z in enumerate(_ZONES):
         if z.id == req.zone_id:
-            new_status = "active" if z.status != "active" else "idle"
+            action = (req.action or "TOGGLE").upper()
+            if action == "ON":
+                new_status = "active"
+            elif action == "OFF":
+                new_status = "idle"
+            else:
+                new_status = "active" if z.status != "active" else "idle"
             updated = z.model_copy(update={"status": new_status})
             _ZONES[idx] = updated
-            return {"zone": updated.model_dump()}
+            payload = {"zone": updated.model_dump()}
+            await broadcast_irrigation_update(payload)
+            await create_alert(
+                type="irrigation_change",
+                severity="low",
+                message=f"Irrigation {new_status} for zone {updated.id}.",
+                zone=f"zone{updated.id}",
+            )
+            return payload
     raise HTTPException(status_code=404, detail=f"Zone {req.zone_id} not found")
  
 @router.post("/recommendation")

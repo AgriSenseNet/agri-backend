@@ -63,6 +63,15 @@ class TestWeatherAPI:
         assert response.status_code in [200, 502]
 
 
+class TestAlertsAPI:
+    def test_get_alerts_returns_list(self, client):
+        response = client.get("/api/alerts")
+        assert response.status_code == 200
+        data = response.json()
+        assert "alerts" in data
+        assert isinstance(data["alerts"], list)
+
+
 class TestStatusCodes:
     def test_200_for_valid_routes(self, client):
         for path in ["/health", "/api/sensors/", "/api/irrigation/zones"]:
