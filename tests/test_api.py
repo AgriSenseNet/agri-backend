@@ -85,3 +85,24 @@ class TestStatusCodes:
         response = client.post("/api/irrigation/trigger", json={"wrong_field": 1})
         assert response.status_code == 422
 
+class TestAlertAPI:
+    def test_get_all_alerts_returns_200(self, client):
+        response = client.get("/api/alerts")
+        assert response.status_code == 200
+
+    def test_get_all_alerts_is_json(self, client):
+        response = client.get("/api/alerts")
+        assert response.headers["content-type"].startswith("application/json")
+
+    def test_get_all_alerts_has_list(self, client):
+        response = client.get("/api/alerts")
+        data = response.json()
+        assert isinstance(data, list) or "alerts" in data
+
+    def test_unknown_alert_returns_404(self, client):
+        response = client.get("/api/alerts/nonexistent_id_99999")
+        assert response.status_code == 404
+
+    def test_alerts_rejects_post_without_body(self, client):
+        response = client.post("/api/alerts", json={})
+        assert response.status_code in (422, 405)  # unprocessable or not allowed

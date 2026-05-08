@@ -65,3 +65,10 @@ class TestMethodEnforcement:
         response = client.get("/api/irrigation/trigger")
         assert response.status_code == 405
 
+def test_sql_injection_in_alert_id(self, client):
+    response = client.get("/api/alerts/' OR 1=1--")
+    assert response.status_code in (404, 422)
+
+def test_alerts_rejects_delete_without_id(self, client):
+    response = client.delete("/api/alerts/")
+    assert response.status_code in (404, 405)
