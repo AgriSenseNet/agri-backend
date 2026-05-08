@@ -7,3 +7,9 @@ httpx==0.28.1
 pydantic-settings==2.7.1        #a small library used to manage application configuration and environment variables in Python projects
 prometheus-fastapi-instrumentator==7.0.2 #a Python library that automatically adds Prometheus metrics monitoring to a FastAPI application
 
+# Testing / QA (May 2026)
+pytest==8.3.4
+pytest-asyncio==0.24.0
+pytest-cov==6.0.0
+locust==2.32.4
+

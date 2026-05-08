@@ -73,6 +73,13 @@ async def _consume_loop():
             # Broadcast updated zone state to all connected frontends
             from app.services.socket_service import broadcast_sensor_update
             await broadcast_sensor_update(zone_states[zone])
+
+            # Evaluate alert rules from latest zone state
+            try:
+                from app.services.alert_service import evaluate_zone_rules
+                await evaluate_zone_rules(zone_states[zone])
+            except Exception as e:
+                print(f"[Alerts] Rule evaluation error: {e}")
  
     except asyncio.CancelledError:
         pass

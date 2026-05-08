@@ -8,7 +8,7 @@ async def call_c2(path: str, method: str = "GET", body: dict = None) -> dict:
     mehod: "GET" or "POST"
     body: JSON body for POST requests
     """
-    url = f"{settings.c2_url}{path}"
+    url = f"{settings.c2_api_url}{path}"
     
     async with httpx.AsyncClient() as client:
         if method == "GET":
