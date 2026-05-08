@@ -253,8 +253,8 @@ python -m pytest -v
 ```
 
 Result:
-- **Total collected**: 53
-- **Passed**: 52
+- **Total collected**: 55
+- **Passed**: 54
 - **Skipped**: 1 (`tests/test_socket.py`)
 - **Failed**: 0
 
@@ -276,18 +276,74 @@ Name                             Stmts   Miss  Cover
 app\config\settings.py              13      0   100%
 app\main.py                         32      7    78%
 app\middleware\auth.py              10      3    70%
-app\models\irrigation.py            10      0   100%
+app\models\alert.py                 11      0   100%
+app\models\irrigation.py            12      0   100%
 app\models\sensor.py                18      0   100%
+app\routes\alerts.py                26     15    42%
 app\routes\sensors.py               13      0   100%
 ...
-TOTAL                              276     99    64%
+TOTAL                              350    126    64%
 ```
 
 **Coverage status**: 64% total (meets “okay” range; can be improved by adding tests for the remaining routes/services).
 
 ---
 
-## 8) Performance Testing (Locust) — Run Instructions (Manual)
+## 8) Frontend + Mobile Synchronization Evidence (Web + Flutter)
+
+### 8.1 Shared contract used
+- `API_SOCKET_CONTRACT.md` (repo root): defines REST paths and Socket.IO events for all clients.
+
+### 8.2 Web dashboard (`agri-dashboard/`) compatibility + build evidence
+- **REST + realtime implemented via**: `agri-dashboard/src/context/BackendContext.jsx`
+  - REST: `/api/sensors/`, `/api/irrigation/zones`, `/api/alerts`
+  - Socket.IO: `sensor:snapshot`, `sensor:update`, `alert:new`, `irrigation:update`
+- **Dependency added**: `socket.io-client`
+- **Build command**:
+
+```bash
+cd agri-dashboard
+npm install
+npm run build
+```
+
+**Result**: PASS (Vite build completed successfully).
+
+### 8.4 Live Socket.IO synchronization (backend broadcast evidence)
+
+Executed on a fresh backend instance (port `3002`) to confirm realtime events:
+
+- Connect Socket.IO client
+- Call `POST /api/irrigation/trigger`
+- Verify client receives:
+  - `irrigation:update`
+  - `alert:new`
+
+Observed output:
+
+```
+EVENTS ['irrigation:update', 'alert:new']
+```
+
+### 8.3 Mobile app (`agri-mobile/`) compatibility + test evidence
+- **Socket.IO client implemented**: `agri-mobile/lib/services/socket/socket_service.dart`
+  - Listeners: `sensor:snapshot`, `sensor:update`, `alert:new`, `irrigation:update`
+- **REST parsing fixed**:
+  - Sensors: backend `{count,zones:[...]}` → provider map keyed by `zone`
+  - Alerts: uses `GET /api/alerts` (rule-based alerts)
+  - Irrigation: status uses `active/idle`, id uses `id`
+- **Mobile tests**:
+
+```bash
+cd agri-mobile
+flutter test
+```
+
+**Result**: PASS (2 tests).
+
+---
+
+## 9) Performance Testing (Locust) — Run Instructions (Manual)
 
 Start backend:
 
@@ -308,11 +364,12 @@ Collect screenshots for report (recommended settings):
 
 ---
 
-## 9) Deliverables Checklist (for submission)
+## 10) Deliverables Checklist (for submission)
 
 - **Unit test evidence**: `pytest -v` output + section 3
 - **System test evidence**: integration+API+security+kafka results + section 4
 - **UAT evidence**: live run output from `tests/e2e_curl.ps1` + section 5
 - **Coverage evidence**: `pytest --cov=app --cov-report=term` output + section 7
 - **Performance evidence** (optional/if required): Locust screenshots + section 8
+
 
