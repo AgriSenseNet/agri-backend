@@ -7,8 +7,8 @@ from pydantic_settings import BaseSettings
 class Settings(BaseSettings):       #Settings class definition using Pydantic's BaseSettings to load configuration values from .env file
     port: int = 3001                                #Default values used if .env does not override them
     frontend_url: str = "http://localhost:5173"     #Default values used if .env does not override them
-    kafka_broker: str = "localhost:9092"            #Default values used if .env does not override them
-    kafka_topic: str = "farm.sensors.telemetry"
+    kafka_broker: str = "kafka.cropwise.garden:9095" #Default values used if .env does not override them
+    kafka_topic: str = "iot-sensors"
     kafka_group_id: str = "c3-dashboard-group"
     c2_api_url: str = "http://localhost:8000"
     auth_mode: str = "mock"

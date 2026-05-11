@@ -1,93 +1,181 @@
 # app/services/kafka_consumer.py
- 
+
 import json
 import asyncio
+import logging
+from collections import deque
 from datetime import datetime, timezone
 from aiokafka import AIOKafkaConsumer
+from aiokafka.errors import KafkaConnectionError
+from pydantic import ValidationError
 from app.config.settings import settings
- 
-# Store: latest state per zone (what the frontend displays)
+from app.models.sensor import KafkaMessage
+
+log = logging.getLogger(__name__)
+
+# Latest aggregated state per zone — what the frontend polls/subscribes to
 zone_states: dict = {}
- 
-_consumer = None
- 
- 
+
+# Rolling history: zone_history["zone1"]["soil_moisture"] = deque of last 30 readings
+# Each reading: {"value": float, "unit": str, "ts": int}
+zone_history: dict = {}
+
+# Connection status — exposed via /health for debugging
+kafka_status: dict = {"connected": False, "error": None, "messages_received": 0}
+
+_consumer_task: asyncio.Task | None = None
+_shutdown = False
+
+_HISTORY_MAXLEN = 30
+_RECONNECT_BASE_DELAY = 5    # seconds
+_RECONNECT_MAX_DELAY = 60    # seconds
+
+
 async def start_kafka():
-    global _consumer
-    try:
-        _consumer = AIOKafkaConsumer(
-            settings.kafka_topic,                # "iot-sensors"
-            bootstrap_servers=settings.kafka_broker,  # "kafka.cropwise.garden:9094"
+    global _consumer_task, _shutdown
+    _shutdown = False
+    _consumer_task = asyncio.create_task(_run_with_reconnect())
+    print(f"[Kafka] Consumer task started — broker={settings.kafka_broker} topic={settings.kafka_topic}")
+
+
+async def stop_kafka():
+    global _shutdown
+    _shutdown = True
+    if _consumer_task:
+        _consumer_task.cancel()
+        try:
+            await _consumer_task
+        except asyncio.CancelledError:
+            pass
+    print("[Kafka] Consumer stopped")
+
+
+async def _run_with_reconnect():
+    """Reconnect loop with exponential backoff — keeps consumer alive across Kafka restarts."""
+    delay = _RECONNECT_BASE_DELAY
+    while not _shutdown:
+        consumer = AIOKafkaConsumer(
+            settings.kafka_topic,
+            bootstrap_servers=settings.kafka_broker,
             group_id=settings.kafka_group_id,
-            value_deserializer=lambda m: json.loads(m.decode("utf-8")),
+            value_deserializer=lambda m: m,   # raw bytes; we validate below
             auto_offset_reset="latest",
         )
-        await _consumer.start()
-        print(f"[Kafka] Connected to {settings.kafka_broker}")
-        print(f"[Kafka] Subscribed to: {settings.kafka_topic}")
-        asyncio.create_task(_consume_loop())
-    except Exception as e:
-        print(f"[Kafka] Failed to connect: {e}")
-        print("[Kafka] Server still works, but no live sensor data.")
- 
- 
-async def _consume_loop():
-    """
-    Each Kafka message has ONE sensor reading:
-      {"zone":"zone1","sensor":"soil_moisture","value":42,"unit":"%","ts":...}
- 
-    We aggregate them into zone_states:
-      zone_states["zone1"] = {
-          "zone": "zone1",
-          "soil_moisture": 42,
-          "temperature": 24.5,
-          "humidity": 55,
-          ...etc
-      }
-    """
-    try:
-        async for message in _consumer:
-            data = message.value
-            zone = data.get("zone")
-            sensor = data.get("sensor")
-            value = data.get("value")
-            ts = data.get("ts")
- 
-            if not zone or not sensor:
-                continue
- 
-            # Create zone entry if first time seeing this zone
-            if zone not in zone_states:
-                zone_states[zone] = {"zone": zone}
- 
-            # Update the specific sensor value
-            zone_states[zone][sensor] = value
- 
-            # Convert Unix ms timestamp to readable format
-            if ts:
-                dt = datetime.fromtimestamp(ts / 1000, tz=timezone.utc)
-                zone_states[zone]["last_updated"] = dt.strftime("%H:%M:%S")
- 
-            print(f"[Kafka] {zone}/{sensor} = {value}")
- 
-            # Broadcast updated zone state to all connected frontends
-            from app.services.socket_service import broadcast_sensor_update
-            await broadcast_sensor_update(zone_states[zone])
-
-            # Evaluate alert rules from latest zone state
+        try:
+            await consumer.start()
+            kafka_status["connected"] = True
+            kafka_status["error"] = None
+            print(f"[Kafka] Connected — broker={settings.kafka_broker} topic={settings.kafka_topic}")
+            delay = _RECONNECT_BASE_DELAY
+            await _consume_loop(consumer)
+        except asyncio.CancelledError:
+            await consumer.stop()
+            return
+        except (KafkaConnectionError, Exception) as exc:
+            kafka_status["connected"] = False
+            kafka_status["error"] = str(exc)
+            print(f"[Kafka] Connection error: {exc} — retrying in {delay}s")
+        finally:
             try:
-                from app.services.alert_service import evaluate_zone_rules
-                await evaluate_zone_rules(zone_states[zone])
-            except Exception as e:
-                print(f"[Alerts] Rule evaluation error: {e}")
- 
-    except asyncio.CancelledError:
-        pass
-    except Exception as e:
-        print(f"[Kafka] Consumer error: {e}")
- 
- 
-async def stop_kafka():
-    if _consumer:
-        await _consumer.stop()
-        print("[Kafka] Disconnected")
+                await consumer.stop()
+            except Exception:
+                pass
+
+        kafka_status["connected"] = False
+        if _shutdown:
+            return
+        await asyncio.sleep(delay)
+        delay = min(delay * 2, _RECONNECT_MAX_DELAY)
+
+
+async def _consume_loop(consumer: AIOKafkaConsumer):
+    """
+    Process messages from Kafka. Each message is ONE sensor reading:
+      {"zone":"zone1","sensor":"soil_moisture","value":42.0,"unit":"%","ts":1746172800000}
+
+    Aggregates into zone_states and maintains a rolling zone_history.
+    """
+    async for message in consumer:
+        if _shutdown:
+            break
+        _process_message(message.value)
+
+
+def _update_state(raw: bytes) -> str | None:
+    """
+    Parse and validate a raw Kafka message, update zone_states and zone_history.
+    Returns the zone name on success, None on parse/validation failure.
+    Pure synchronous — safe to call from tests without an event loop.
+    """
+    # --- Parse JSON ---
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        log.warning(f"[Kafka] Malformed message — {exc}")
+        return None
+
+    # --- Validate with Pydantic ---
+    try:
+        msg = KafkaMessage(**data)
+    except ValidationError as exc:
+        log.warning(f"[Kafka] Invalid message schema — {exc.error_count()} error(s): {data}")
+        return None
+
+    zone = msg.zone
+    sensor = msg.sensor
+
+    # --- Update zone_states ---
+    if zone not in zone_states:
+        zone_states[zone] = {"zone": zone}
+
+    zone_states[zone][sensor] = msg.value
+    zone_states[zone].setdefault("units", {})[sensor] = msg.unit
+    zone_states[zone]["last_updated"] = datetime.fromtimestamp(
+        msg.ts / 1000, tz=timezone.utc
+    ).isoformat()
+    zone_states[zone]["last_updated_ts"] = msg.ts   # Unix ms for stale-data checks
+
+    kafka_status["messages_received"] += 1
+    print(f"[Kafka] {zone}/{sensor} = {msg.value} {msg.unit}")
+
+    # --- Update zone_history ---
+    zone_hist = zone_history.setdefault(zone, {})
+    if sensor not in zone_hist:
+        zone_hist[sensor] = deque(maxlen=_HISTORY_MAXLEN)
+    zone_hist[sensor].append({"value": msg.value, "unit": msg.unit, "ts": msg.ts})
+
+    return zone
+
+
+def _process_message(raw: bytes):
+    """Called from the async consume loop — updates state then fires async post-processing."""
+    zone = _update_state(raw)
+    if zone:
+        asyncio.create_task(_post_process(zone))
+
+
+async def _post_process(zone: str):
+    state = zone_states.get(zone)
+    if not state:
+        return
+
+    from app.services.socket_service import broadcast_sensor_update
+    await broadcast_sensor_update(state)
+
+    try:
+        from app.services.alert_service import evaluate_zone_rules
+        await evaluate_zone_rules(state)
+    except Exception as exc:
+        log.error(f"[Alerts] Rule evaluation error: {exc}")
+
+
+def get_zone_history(zone: str, sensor: str | None = None, limit: int = 30) -> dict:
+    """
+    Return recent readings for a zone.
+    If sensor is given, return only that sensor's history.
+    """
+    hist = zone_history.get(zone, {})
+    if sensor:
+        readings = list(hist.get(sensor, []))[-limit:]
+        return {sensor: readings}
+    return {s: list(deque(readings, maxlen=limit)) for s, readings in hist.items()}

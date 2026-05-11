@@ -43,7 +43,8 @@ app.add_middleware (
 
 @app.get("/health")
 async def health_check():
-    return {"status": "ok"} 
+    from app.services.kafka_consumer import kafka_status
+    return {"status": "ok", "kafka": kafka_status}
 
 app.include_router(sensors.router)
 app.include_router(irrigation.router)
