@@ -1,13 +1,34 @@
-"""Loads configuration values(ports, URLs, Kafka settings, etc.) from .env file and 
-make them available eeverywhere in the application through a singleton instance of 
-the Settings Class."""
+"""Application settings loaded from environment/.env with Kubernetes-friendly fallbacks."""
 
+from pathlib import Path
 from pydantic_settings import BaseSettings
+
+
+DEFAULT_KAFKA_BROKER = "kafka.cropwise.garden:9095"
+
+
+def _read_kafka_bootstrap_from_secret_file() -> str | None:
+    """Return Kafka bootstrap servers from mounted secret file if available."""
+    candidate_paths = (
+        Path("/var/run/secrets/agri-backend-connections/kafka-bootstrap-servers"),
+        Path("/etc/secrets/kafka-bootstrap-servers"),
+    )
+
+    for path in candidate_paths:
+        try:
+            if path.is_file():
+                value = path.read_text(encoding="utf-8").strip()
+                if value:
+                    return value
+        except OSError:
+            continue
+    return None
 
 class Settings(BaseSettings):       #Settings class definition using Pydantic's BaseSettings to load configuration values from .env file
     port: int = 3001                                #Default values used if .env does not override them
     frontend_url: str = "http://localhost:5173"     #Default values used if .env does not override them
-    kafka_broker: str = "kafka.cropwise.garden:9095" #Default values used if .env does not override them
+    kafka_broker: str = DEFAULT_KAFKA_BROKER #Default values used if .env does not override them
+    kafka_bootstrap_servers: str | None = None
     kafka_topic: str = "iot-sensors"
     kafka_group_id: str = "c3-dashboard-group"
     c2_api_url: str = "http://localhost:8000"
@@ -19,4 +40,12 @@ class Settings(BaseSettings):       #Settings class definition using Pydantic's 
 
 #singleton instance of the settings
 settings = Settings()
+
+# Prefer explicit bootstrap server config from GitOps/K8s secret mapping.
+if settings.kafka_bootstrap_servers:
+    settings.kafka_broker = settings.kafka_bootstrap_servers
+elif settings.kafka_broker == DEFAULT_KAFKA_BROKER:
+    kafka_from_secret = _read_kafka_bootstrap_from_secret_file()
+    if kafka_from_secret:
+        settings.kafka_broker = kafka_from_secret
 
