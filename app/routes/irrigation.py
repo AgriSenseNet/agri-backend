@@ -13,6 +13,7 @@ from app.services.c2_proxy import call_c2
 #call_c2 is just a function that forwards requests your request to another service (C2) and brings back the answer.
 from app.services.socket_service import broadcast_irrigation_update
 from app.services.alert_service import create_alert
+from app.services.mqtt_service import publish_actuator_command
 
 router = APIRouter(prefix="/api/irrigation", tags=["Irrigation"])
 #grouped routes related to irrigation. All routes here will start with /api/irrigation and in docs they appear under the tag "Irrigation".
@@ -50,6 +51,8 @@ async def trigger_irrigation(
             updated = z.model_copy(update={"status": new_status})
             _ZONES[idx] = updated
             payload = {"zone": updated.model_dump()}
+            pump_data = 1 if new_status == "active" else 0
+            await publish_actuator_command(updated.id, pump_data)
             await broadcast_irrigation_update(payload)
             await create_alert(
                 type="irrigation_change",

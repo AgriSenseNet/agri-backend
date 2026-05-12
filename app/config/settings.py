@@ -5,6 +5,7 @@ from pydantic_settings import BaseSettings
 
 
 DEFAULT_KAFKA_BROKER = "kafka.cropwise.garden:9095"
+DEFAULT_MQTT_BROKER = "mqtt://localhost:1883"
 
 
 def _read_kafka_bootstrap_from_secret_file() -> str | None:
@@ -24,6 +25,24 @@ def _read_kafka_bootstrap_from_secret_file() -> str | None:
             continue
     return None
 
+
+def _read_mqtt_broker_from_secret_file() -> str | None:
+    """Return the Mosquitto broker link from a mounted secret file if available."""
+    candidate_paths = (
+        Path("/var/run/secrets/agri-backend-connections/mosquitto-broker-link"),
+        Path("/etc/secrets/mosquitto-broker-link"),
+    )
+
+    for path in candidate_paths:
+        try:
+            if path.is_file():
+                value = path.read_text(encoding="utf-8").strip()
+                if value:
+                    return value
+        except OSError:
+            continue
+    return None
+
 class Settings(BaseSettings):       #Settings class definition using Pydantic's BaseSettings to load configuration values from .env file
     port: int = 3001                                #Default values used if .env does not override them
     frontend_url: str = "http://localhost:5173"     #Default values used if .env does not override them
@@ -31,6 +50,8 @@ class Settings(BaseSettings):       #Settings class definition using Pydantic's 
     kafka_bootstrap_servers: str | None = None
     kafka_topic: str = "iot-sensors"
     kafka_group_id: str = "c3-dashboard-group"
+    mqtt_broker: str = DEFAULT_MQTT_BROKER
+    mqtt_broker_url: str | None = None
     c2_api_url: str = "http://localhost:8000"
     auth_mode: str = "mock"
 
@@ -48,4 +69,11 @@ elif settings.kafka_broker == DEFAULT_KAFKA_BROKER:
     kafka_from_secret = _read_kafka_bootstrap_from_secret_file()
     if kafka_from_secret:
         settings.kafka_broker = kafka_from_secret
+
+if settings.mqtt_broker_url:
+    settings.mqtt_broker = settings.mqtt_broker_url
+elif settings.mqtt_broker == DEFAULT_MQTT_BROKER:
+    mqtt_from_secret = _read_mqtt_broker_from_secret_file()
+    if mqtt_from_secret:
+        settings.mqtt_broker = mqtt_from_secret
 

@@ -6,6 +6,7 @@ cramjam>=2.0.0              # required — aiokafka uses this for lz4/snappy/zst
 python-socketio[asyncio]==5.12.1
 httpx==0.28.1
 pydantic-settings==2.7.1        #a small library used to manage application configuration and environment variables in Python projects
+paho-mqtt==2.1.0
 prometheus-fastapi-instrumentator==7.0.2 #a Python library that automatically adds Prometheus metrics monitoring to a FastAPI application
 
 # Testing / QA (May 2026)

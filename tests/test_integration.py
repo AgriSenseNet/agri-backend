@@ -70,11 +70,13 @@ class TestSensorIntegration:
 
 class TestIrrigationIntegration:
     @pytest.mark.asyncio
-    async def test_toggle_irrigation(self, async_client):
+    @patch("app.routes.irrigation.publish_actuator_command")
+    async def test_toggle_irrigation(self, mock_publish, async_client):
         response = await async_client.post("/api/irrigation/trigger", json={"zone_id": 1})
         assert response.status_code == 200
         zone = response.json()["zone"]
         assert zone["status"] in ["active", "idle"]
+        mock_publish.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_toggle_nonexistent_zone(self, async_client):
