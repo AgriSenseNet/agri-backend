@@ -16,6 +16,11 @@ from app.services.c2_proxy import call_c2
 from app.services.socket_service import broadcast_irrigation_update
 from app.services.alert_service import create_alert
 from app.services.mqtt_service import publish_actuator_command
+from app.services.postgres_service import (
+    fetch_latest_prediction,
+    fetch_recent_irrigation_log,
+)
+from app.config.settings import settings
 
 router = APIRouter(prefix="/api/irrigation", tags=["Irrigation"])
 log = logging.getLogger(__name__)
@@ -122,33 +127,36 @@ async def notify_optimize(
  
 @router.post("/recommendation")
 async def get_recommendation(
-    body: dict,                 #Raw JSON request from frontend.
-    user: dict = Depends(get_current_user),     #Ensures user is authenticated.
+    body: dict,
+    user: dict = Depends(get_current_user),
 ):
     """
-    Get AI irrigation recommendation from C2.
-    C2 needs current sensor readings sent in the body.
+    Return the latest ML irrigation recommendation for the given zone/field.
+    Reads from the `predictions` table populated by the `irrigation-optimization`
+    cron job (model_name = 'irrigation_optimization').
     """
-    field_id = body.get("field_id")         #field_id is the only required parameter. C2 needs it to know which field's data to look at when making the recommendation.
-    forecast_hours = body.get("forecast_window_hours", 24)  #forecast_window_hours is optional. It tells C2 how many hours into the future it should consider when making the recommendation. If not provided, it defaults to 24 hours.
- 
-    if not field_id:                        #validation: if field_id is missing, we cannot proceed with the request because C2 needs it to generate a recommendation. So we return a 400 Bad Request error.
+    field_id = body.get("field_id")
+    if not field_id:
         raise HTTPException(status_code=400, detail="Missing field_id")
- 
-    # Grab current sensor data from the Kafka consumer's zone_states
-    from app.services.kafka_consumer import zone_states
-    snapshot = zone_states.get(field_id, {})
-    # Pull latest sensor data from Kafka consumer's zone_states dictionary.
 
-    try:                #Call AI service (C2)
-        return await call_c2(
-            "/optimize/irrigation",
-            method="POST",
-            body={
-                "field_id": field_id,
-                "current_sensor_snapshot": snapshot,
-                "forecast_window_hours": forecast_hours,
-            },
-        )
-    except Exception as e:
-        raise HTTPException(status_code=502, detail=f"C2 irrigation error: {e}")
+    resolved = settings.resolve_field_id(field_id)
+    latest = await fetch_latest_prediction(resolved, "irrigation_optimization")
+    if latest is None:
+        raise HTTPException(status_code=404, detail=f"No irrigation recommendation for {resolved} yet")
+
+    log_entries = await fetch_recent_irrigation_log(resolved, limit=5)
+    return {
+        "field_id": resolved,
+        "zone": field_id,
+        "recommendation": latest,
+        "recent_log": log_entries,
+    }
+
+
+@router.get("/recommendation")
+async def get_recommendation_for_zone(
+    field_id: str,
+    user: dict = Depends(get_current_user),
+):
+    """GET variant used by the dashboard. Same response shape as the POST."""
+    return await get_recommendation({"field_id": field_id}, user)

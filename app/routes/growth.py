@@ -1,30 +1,32 @@
+"""
+Growth stage classification route — reads the latest prediction written by
+the `growth-stage` cron job (model_name = 'crop_growth_stage').
+"""
 from fastapi import APIRouter, Depends, HTTPException, Query
-# APIRouter -> lets us create grouped routes.
-# Depends -> used for authentication.
-# HTTPException -> used to send error responses(like 404)
-# Query -> used to define and validate query parameters in GET requests. For example, in the
 
+from app.config.settings import settings
 from app.middleware.auth import get_current_user
-# Ensures only authenticated users can access this API.
+from app.services.postgres_service import fetch_latest_prediction
 
-from app.services.c2_proxy import call_c2
-#call_c2 is just a function that forwards requests your request to another service (C2) and brings back the answer.
- 
 router = APIRouter(prefix="/api/growth", tags=["Growth Stage"])
-#grouped routes related to growth stage classification. All routes here will start with /api/growth and in docs they appear under the tag "Growth Stage".
- 
+
+
 @router.get("/stage")
 async def get_growth_stage(
-    #Input Query Parameters:
-    field_id: str = Query(..., description="Which field zone"),
-    crop_type: str = Query(..., description="e.g. tomato, spinach, lettuce"),
-    planting_date: str = Query(..., description="When crop was planted (YYYY-MM-DD)"),
+    field_id: str = Query(..., description="Zone (zone1) or field_id (field_001)"),
+    crop_type: str | None = Query(None, description="Optional — kept for backwards compatibility"),
+    planting_date: str | None = Query(None, description="Optional — kept for backwards compatibility"),
     user: dict = Depends(get_current_user),
 ):
-    """Get crop growth stage classification from C2's XGBoost model."""
-    try:
-        return await call_c2(       #forwards the request to C2 and returns the response back to the frontend. The response is expected to contain the current growth stage of the crop based on the input parameters.
-            f"/classify/growth-stage?field_id={field_id}&crop_type={crop_type}&planting_date={planting_date}"
-        )
-    except Exception as e:
-        raise HTTPException(status_code=502, detail=f"C2 growth stage error: {e}")
+    """Return the latest crop growth stage classification for a field."""
+    resolved = settings.resolve_field_id(field_id)
+    latest = await fetch_latest_prediction(resolved, "crop_growth_stage")
+    if latest is None:
+        raise HTTPException(status_code=404, detail=f"No growth stage prediction for {resolved} yet")
+
+    response: dict = {"field_id": resolved, "zone": field_id, "latest": latest}
+    if crop_type:
+        response["requested_crop_type"] = crop_type
+    if planting_date:
+        response["requested_planting_date"] = planting_date
+    return response
