@@ -3,13 +3,9 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.services.socket_service import socket_app
 from prometheus_fastapi_instrumentator import Instrumentator
-<<<<<<< HEAD
 from app.services.kafka_consumer import kafka_status, start_kafka, stop_kafka
 from app.routes import alerts, analytics, devices, growth, irrigation, logs, satellite, sensors, water_stress, weather
-=======
-from app.services.kafka_consumer import start_kafka, stop_kafka
-from app.routes import sensors, irrigation, analytics, weather, alerts, growth, water_stress, satellite, telemetry
->>>>>>> 958099d (minor changes)
+from app.routes import telemetry
 import os
 
 
