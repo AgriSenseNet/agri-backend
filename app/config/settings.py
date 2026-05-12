@@ -57,7 +57,9 @@ class Settings(BaseSettings):       #Settings class definition using Pydantic's 
     mqtt_broker: str = DEFAULT_MQTT_BROKER
     mqtt_broker_url: str | None = None
     c2_api_url: str = "http://localhost:8000"
-    auth_mode: str = "mock"
+    auth_mode: str = "keycloak"
+    keycloak_url: str = "https://keycloak.cropwise.garden"
+    keycloak_realm: str = "smartfarm"
 
     @property
     def kafka_topics(self) -> tuple[str, str, str, str]:
