@@ -1,3 +1,5 @@
+import utils.transport
+import utils.session
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -5,7 +7,7 @@ from app.services.socket_service import socket_app
 from prometheus_fastapi_instrumentator import Instrumentator
 from app.services.kafka_consumer import kafka_status, start_kafka, stop_kafka
 from app.services.postgres_service import close_pool as close_postgres_pool
-from app.routes import alerts, analytics, devices, growth, irrigation, logs, predictions, satellite, sensors, water_stress, weather
+from app.routes import alerts, analytics, devices, fields, growth, irrigation, logs, predictions, satellite, sensors, water_stress, weather
 from app.routes import telemetry
 import os
 
@@ -60,6 +62,7 @@ app.include_router(water_stress.router)
 app.include_router(satellite.router)
 app.include_router(telemetry.router)
 app.include_router(predictions.router)
+app.include_router(fields.router)
 
 app.mount("/socket.io", socket_app)
 
