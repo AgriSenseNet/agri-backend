@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 from dataclasses import dataclass
 from urllib.parse import urlparse
 
@@ -47,6 +48,14 @@ def _publish_actuator_command_sync(zone_id: int, data: int) -> None:
     broker = _parse_mqtt_broker(settings.mqtt_broker)
     client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
 
+    connected_event = threading.Event()
+
+    def on_connect(client, userdata, flags, reason_code, properties):
+        if reason_code == 0:
+            connected_event.set()
+
+    client.on_connect = on_connect
+
     if broker.username is not None:
         client.username_pw_set(broker.username, broker.password)
 
@@ -54,9 +63,20 @@ def _publish_actuator_command_sync(zone_id: int, data: int) -> None:
         client.tls_set()
 
     client.connect(broker.host, broker.port, keepalive=60)
+    client.loop_start()
+
+    if not connected_event.wait(timeout=10):
+        client.loop_stop()
+        raise RuntimeError(
+            f"MQTT connection timeout after 10s — broker={broker.host}:{broker.port}"
+        )
+
     payload = json.dumps({"zone": f"zone{zone_id}/actuators/pump", "data": data})
-    client.publish(MQTT_TOPIC, payload)
+    msg_info = client.publish(MQTT_TOPIC, payload)
+    msg_info.wait_for_publish(timeout=5)
+
     client.disconnect()
+    client.loop_stop()
 
 
 async def publish_actuator_command(zone_id: int, data: int) -> None:
