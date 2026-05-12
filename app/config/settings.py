@@ -6,6 +6,7 @@ from pydantic_settings import BaseSettings
 
 DEFAULT_KAFKA_BROKER = "kafka.cropwise.garden:9095"
 DEFAULT_MQTT_BROKER = "mqtt://localhost:1883"
+DEFAULT_POSTGRES_HOST = "postgres-postgresql.postgres.svc.cluster.local"
 
 
 def _read_kafka_bootstrap_from_secret_file() -> str | None:
@@ -75,6 +76,29 @@ class Settings(BaseSettings):       #Settings class definition using Pydantic's 
     influxdb_token: str = "my-super-secret-auth-token"
     influxdb_org: str = "smart_agri"
     influxdb_bucket: str = "sensor_data"
+
+    # PostgreSQL — the ML inference cron jobs write predictions and anomaly_events here.
+    postgres_host: str = DEFAULT_POSTGRES_HOST
+    postgres_port: int = 5432
+    postgres_db: str = "smart_agri_c2"
+    postgres_user: str = "postgres"
+    postgres_password: str = "test"
+    postgres_min_pool_size: int = 1
+    postgres_max_pool_size: int = 5
+
+    # Frontend zone → DB field_id mapping. The Kafka pipeline uses zone1/zone2 but
+    # the ML pipeline keys everything by field_001/field_002 in Postgres.
+    zone_to_field_id: dict[str, str] = {
+        "zone1": "field_001",
+        "zone2": "field_002",
+    }
+
+    def resolve_field_id(self, key: str) -> str:
+        """Translate a frontend zone (e.g. 'zone1') to a DB field_id ('field_001').
+        Pass-through if already in field_id form."""
+        if not key:
+            return key
+        return self.zone_to_field_id.get(key, key)
 
     class Config:
         env_file = ".env"           #loads variables from .env file

@@ -4,7 +4,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.services.socket_service import socket_app
 from prometheus_fastapi_instrumentator import Instrumentator
 from app.services.kafka_consumer import kafka_status, start_kafka, stop_kafka
-from app.routes import alerts, analytics, devices, growth, irrigation, logs, satellite, sensors, water_stress, weather
+from app.services.postgres_service import close_pool as close_postgres_pool
+from app.routes import alerts, analytics, devices, growth, irrigation, logs, predictions, satellite, sensors, water_stress, weather
 from app.routes import telemetry
 import os
 
@@ -22,6 +23,7 @@ async def lifespan(app: FastAPI):
     print("shutting down backend")
     if os.getenv("TESTING") != "1":
         await stop_kafka()
+    await close_postgres_pool()
     #kafka shutdown will go here
 
 
@@ -57,6 +59,7 @@ app.include_router(growth.router)
 app.include_router(water_stress.router)
 app.include_router(satellite.router)
 app.include_router(telemetry.router)
+app.include_router(predictions.router)
 
 app.mount("/socket.io", socket_app)
 

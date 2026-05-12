@@ -4,33 +4,35 @@ import pytest
 from unittest.mock import patch
 
 
-class TestC2ProxyIntegration:
-    """Verify routes call `call_c2` and handle failures."""
+class TestPredictionsIntegration:
+    """Verify ML routes read from the Postgres predictions table."""
 
     @pytest.mark.asyncio
-    @patch("app.routes.analytics.call_c2")
-    async def test_yield_route_calls_c2(self, mock_c2, async_client):
-        mock_c2.return_value = {
-            "predicted_yield_kg_per_ha": 3200,
-            "confidence_interval": [2800, 3600],
-            "model_version": "v1.2",
+    @patch("app.routes.analytics.fetch_latest_prediction")
+    async def test_yield_route_reads_postgres(self, mock_fetch, async_client):
+        mock_fetch.return_value = {
+            "id": 1,
+            "model_name": "crop_yield",
+            "field_id": "field_001",
+            "predicted_value": 3200.0,
+            "metadata": {"lower_bound": 2800, "upper_bound": 3600, "model_version": "v1.2"},
         }
         response = await async_client.get(
             "/api/analytics/yield?field_id=zone1&crop_type=tomato"
         )
         assert response.status_code == 200
         data = response.json()
-        assert data["predicted_yield_kg_per_ha"] == 3200
-        mock_c2.assert_called_once()
+        assert data["latest"]["predicted_value"] == 3200.0
+        mock_fetch.assert_called_once_with("field_001", "crop_yield")
 
     @pytest.mark.asyncio
-    @patch("app.routes.analytics.call_c2")
-    async def test_c2_down_returns_502(self, mock_c2, async_client):
-        mock_c2.side_effect = Exception("Connection refused")
+    @patch("app.routes.analytics.fetch_latest_prediction")
+    async def test_yield_no_prediction_returns_404(self, mock_fetch, async_client):
+        mock_fetch.return_value = None
         response = await async_client.get(
             "/api/analytics/yield?field_id=zone1&crop_type=tomato"
         )
-        assert response.status_code == 502
+        assert response.status_code == 404
 
 
 class TestSensorIntegration:
