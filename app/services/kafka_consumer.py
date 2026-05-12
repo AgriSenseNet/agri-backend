@@ -181,15 +181,46 @@ def _update_device_status(raw: bytes) -> str | None:
         log.warning(f"[Kafka] Invalid device status schema — {exc.error_count()} error(s): {data}")
         return None
 
-    zone_device_statuses[msg.zone] = {
-        "zone": msg.zone,
-        "status": msg.status,
-        "ts": msg.ts,
-        "last_updated": datetime.fromtimestamp(msg.ts / 1000, tz=timezone.utc).isoformat(),
+    zone = msg.zone
+    new_status = msg.status
+    timestamp_ms = msg.ts
+
+    # Get previous state (if any)
+    previous = zone_device_statuses.get(zone)
+    previous_status = previous.get("status") if previous else None
+    previous_last_online_ts = previous.get("last_online_ts") if previous else None
+    previous_last_offline_ts = previous.get("last_offline_ts") if previous else None
+
+    # Detect transitions and update timestamps
+    last_online_ts = previous_last_online_ts
+    last_offline_ts = previous_last_offline_ts
+
+    if new_status == "online":
+        # Device came online
+        if previous_status != "online":
+            # Transition: offline → online
+            last_online_ts = timestamp_ms
+        # Keep previous last_offline_ts unchanged
+    elif new_status == "offline":
+        # Device went offline
+        if previous_status == "online":
+            # Transition: online → offline
+            last_offline_ts = timestamp_ms
+        # Keep previous last_online_ts unchanged
+
+    # Store updated state
+    zone_device_statuses[zone] = {
+        "zone": zone,
+        "status": new_status,
+        "ts": timestamp_ms,
+        "last_online_ts": last_online_ts,
+        "last_offline_ts": last_offline_ts,
+        "last_updated": datetime.fromtimestamp(timestamp_ms / 1000, tz=timezone.utc).isoformat(),
     }
     kafka_status["messages_received"] += 1
     kafka_status["topics"][settings.kafka_device_status_topic] += 1
-    return msg.zone
+    print(f"[Kafka] {zone} status = {new_status} (last_online_ts={last_online_ts}, last_offline_ts={last_offline_ts})")
+    return zone
 
 
 def _append_log_event(raw: bytes) -> dict | None:
