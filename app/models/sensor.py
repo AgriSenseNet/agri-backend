@@ -12,6 +12,10 @@ class KafkaMessage(BaseModel):
     value: float
     unit: str
     ts: int     # Unix timestamp in milliseconds
+    source: Optional[str] = None
+    original_topic: Optional[str] = None
+    original_ts: Optional[int] = None
+    replay_ts: Optional[int] = None
 
     @field_validator("zone", "sensor")
     @classmethod
@@ -19,6 +23,41 @@ class KafkaMessage(BaseModel):
         if not v.strip():
             raise ValueError("must not be empty")
         return v
+
+
+class DeviceStatusMessage(BaseModel):
+    zone: str
+    status: str
+    ts: int
+
+    @field_validator("zone", "status")
+    @classmethod
+    def must_not_be_empty(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("must not be empty")
+        return value
+
+    @field_validator("status")
+    @classmethod
+    def validate_status(cls, value: str) -> str:
+        normalized = value.strip().lower()
+        if normalized not in {"online", "offline"}:
+            raise ValueError("status must be 'online' or 'offline'")
+        return normalized
+
+
+class LogMessage(BaseModel):
+    zone: str
+    ts: int
+    type: str
+    msg: str
+
+    @field_validator("zone", "type", "msg")
+    @classmethod
+    def must_not_be_empty(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("must not be empty")
+        return value
 
 
 class ZoneState(BaseModel):

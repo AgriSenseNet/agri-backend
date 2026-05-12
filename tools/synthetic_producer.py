@@ -1,5 +1,5 @@
 """
-Synthetic Kafka producer — streams fake sensor readings to iot-sensors topic.
+Synthetic Kafka producer — streams fake sensor, device status, and log events.
 
 Usage:
   # Stream to the real cluster (default)
@@ -14,12 +14,14 @@ Usage:
 
 import json
 import os
-import time
 import random
+import time
 from kafka import KafkaProducer
 
 BOOTSTRAP_SERVERS = os.getenv("KAFKA_BOOTSTRAP_SERVERS", "kafka.cropwise.garden:9095")
-TOPIC             = os.getenv("KAFKA_TOPIC", "iot-sensors")
+SENSOR_TOPIC      = os.getenv("KAFKA_SENSOR_TOPIC", os.getenv("KAFKA_TOPIC", "iot-sensors"))
+STATUS_TOPIC      = os.getenv("KAFKA_DEVICE_STATUS_TOPIC", "iot-device-status")
+LOGS_TOPIC        = os.getenv("KAFKA_LOGS_TOPIC", "iot-logs")
 PUBLISH_INTERVAL  = float(os.getenv("PUBLISH_INTERVAL_S", "1.0"))
 
 SENSORS = [
@@ -50,10 +52,32 @@ VALUE_RANGES = {
     "lux":              (0.0,  100000.0),
 }
 
+LOG_MESSAGES = [
+    ("system", "pump restarted"),
+    ("system", "gateway heartbeat acknowledged"),
+    ("device", "sensor calibration completed"),
+    ("device", "battery level nominal"),
+]
+
 
 def generate_value(sensor: str) -> float:
     lo, hi = VALUE_RANGES[sensor]
     return round(random.uniform(lo, hi), 2)
+
+
+def generate_device_status(zone: str, ts: int) -> dict:
+    status = "offline" if random.random() < 0.1 else "online"
+    return {"zone": zone, "status": status, "ts": ts}
+
+
+def generate_log_event(zone: str) -> dict:
+    log_type, message = random.choice(LOG_MESSAGES)
+    return {
+        "zone": zone,
+        "ts": int(time.time()),
+        "type": log_type,
+        "msg": message,
+    }
 
 
 def main():
@@ -65,11 +89,15 @@ def main():
     )
 
     print(f"[Producer] Connected to {BOOTSTRAP_SERVERS}")
-    print(f"[Producer] Streaming to topic '{TOPIC}' every {PUBLISH_INTERVAL}s — Ctrl+C to stop\n")
+    print(
+        f"[Producer] Streaming sensors='{SENSOR_TOPIC}', status='{STATUS_TOPIC}', logs='{LOGS_TOPIC}' "
+        f"every {PUBLISH_INTERVAL}s — Ctrl+C to stop\n"
+    )
 
     try:
         while True:
             ts = int(time.time() * 1000)
+            seen_zones = set()
             for zone, sensor, unit in SENSORS:
                 payload = {
                     "zone":   zone,
@@ -78,8 +106,17 @@ def main():
                     "unit":   unit,
                     "ts":     ts,
                 }
-                producer.send(TOPIC, value=payload)
-                print(f"  → {json.dumps(payload)}")
+                producer.send(SENSOR_TOPIC, value=payload)
+                print(f"  → [{SENSOR_TOPIC}] {json.dumps(payload)}")
+                seen_zones.add(zone)
+
+            for zone in sorted(seen_zones):
+                status_payload = generate_device_status(zone, ts)
+                log_payload = generate_log_event(zone)
+                producer.send(STATUS_TOPIC, value=status_payload)
+                producer.send(LOGS_TOPIC, value=log_payload)
+                print(f"  → [{STATUS_TOPIC}] {json.dumps(status_payload)}")
+                print(f"  → [{LOGS_TOPIC}] {json.dumps(log_payload)}")
 
             producer.flush()
             print(f"[{ts}] Round complete — sleeping {PUBLISH_INTERVAL}s\n")

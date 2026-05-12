@@ -3,8 +3,18 @@
 import json
 import pytest
 from pydantic import ValidationError
-from app.models.sensor import KafkaMessage
-from app.services.kafka_consumer import _update_state, zone_states, zone_history
+from app.models.sensor import DeviceStatusMessage, KafkaMessage, LogMessage
+from app.services.kafka_consumer import (
+    _append_log_event,
+    _update_device_status,
+    _update_state,
+    get_recent_logs,
+    get_device_statuses,
+    recent_logs,
+    zone_device_statuses,
+    zone_history,
+    zone_states,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -54,6 +64,14 @@ class TestKafkaMessageParsing:
         with pytest.raises(ValidationError):
             KafkaMessage(zone="zone1", sensor="temp", value=24, ts=123)
 
+    def test_device_status_message_parses(self):
+        msg = DeviceStatusMessage(zone="zone1", status="online", ts=1746172800000)
+        assert msg.status == "online"
+
+    def test_log_message_parses(self):
+        msg = LogMessage(zone="zone1", ts=1746172800, type="system", msg="pump restarted")
+        assert msg.type == "system"
+
 
 # ---------------------------------------------------------------------------
 # _process_message updates zone_states and zone_history
@@ -63,6 +81,8 @@ class TestProcessMessage:
     def setup_method(self):
         zone_states.clear()
         zone_history.clear()
+        zone_device_statuses.clear()
+        recent_logs.clear()
 
     def _make(self, zone, sensor, value, unit="%", ts=1000000):
         return json.dumps({"zone": zone, "sensor": sensor, "value": value, "unit": unit, "ts": ts}).encode()
@@ -111,6 +131,28 @@ class TestProcessMessage:
     def test_returns_none_on_bad_json(self):
         assert _update_state(b"bad json") is None
 
+    def test_device_status_saved_by_zone(self):
+        raw = json.dumps({"zone": "zone2", "status": "online", "ts": 1746172800000}).encode()
+        assert _update_device_status(raw) == "zone2"
+        assert zone_device_statuses["zone2"]["status"] == "online"
+
+    def test_log_event_added_to_recent_logs(self):
+        raw = json.dumps({"zone": "zone1", "ts": 1746172800, "type": "system", "msg": "pump restarted"}).encode()
+        event = _append_log_event(raw)
+        assert event is not None
+        assert recent_logs[0]["msg"] == "pump restarted"
+
+    def test_get_recent_logs_filters_by_zone(self):
+        _append_log_event(json.dumps({"zone": "zone1", "ts": 1, "type": "system", "msg": "a"}).encode())
+        _append_log_event(json.dumps({"zone": "zone2", "ts": 2, "type": "system", "msg": "b"}).encode())
+        assert [event["zone"] for event in get_recent_logs(zone="zone1")] == ["zone1"]
+
+    def test_get_device_statuses_returns_list(self):
+        _update_device_status(json.dumps({"zone": "zone1", "status": "offline", "ts": 1746172800000}).encode())
+        statuses = get_device_statuses()
+        assert isinstance(statuses, list)
+        assert statuses[0]["zone"] == "zone1"
+
 
 # ---------------------------------------------------------------------------
 # Zone state builds incrementally across messages
@@ -120,6 +162,8 @@ class TestZoneStateBuilding:
     def setup_method(self):
         zone_states.clear()
         zone_history.clear()
+        zone_device_statuses.clear()
+        recent_logs.clear()
 
     def _make(self, zone, sensor, value, unit="%", ts=1000):
         return json.dumps({"zone": zone, "sensor": sensor, "value": value, "unit": unit, "ts": ts}).encode()

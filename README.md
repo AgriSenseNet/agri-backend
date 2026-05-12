@@ -197,19 +197,20 @@ uvicorn app.main:app --reload --port 3001
 
 ## How data flows
 
-### Live sensor data (C1 → Dashboard)
+### Live Kafka data (C1 → Dashboard)
 
 ```
-C1 ESP32 sensors
-    → MQTT
-    → Kafka topic: "iot-sensors"
+C1 ESP32 sensors and bridge
+    → MQTT bridge topics
+    → Kafka topics: "iot-sensors", "iot-device-status", "iot-logs"
     → C3 aiokafka consumer (kafka_consumer.py)
-    → Aggregates individual readings into zone_states dict
-    → python-socketio broadcasts "sensor:update" event
+    → Aggregates sensor telemetry into zone_states dict
+    → Stores latest device availability per zone and recent log events
+    → python-socketio broadcasts sensor/device/log updates
     → React frontend receives live data via socket.io-client
 ```
 
-Each Kafka message contains **one sensor reading** for one zone:
+Sensor telemetry messages contain **one sensor reading** for one zone:
 ```json
 {"zone": "zone1", "sensor": "soil_moisture", "value": 42, "unit": "%", "ts": 1746172800000}
 ```
@@ -217,6 +218,16 @@ Each Kafka message contains **one sensor reading** for one zone:
 The consumer aggregates these into a complete zone object:
 ```json
 {"zone": "zone1", "soil_moisture": 42, "temperature": 24.5, "humidity": 55, ...}
+```
+
+Device availability messages arrive on `iot-device-status`:
+```json
+{"zone": "zone2", "status": "online", "ts": 1746172800000}
+```
+
+Log events arrive on `iot-logs`:
+```json
+{"zone": "zone1", "ts": 1746172800, "type": "system", "msg": "pump restarted"}
 ```
 
 ### AI predictions (Dashboard → C2)
@@ -236,8 +247,11 @@ React frontend
 |---|---|---|
 | `PORT` | `3001` | Server port |
 | `FRONTEND_URL` | `http://localhost:5173` | React app URL (for CORS) |
-| `KAFKA_BROKER` | `kafka.cropwise.garden:9094` | C1's Kafka broker |
-| `KAFKA_TOPIC` | `iot-sensors` | Kafka topic to consume |
+| `KAFKA_BROKER` | `kafka.cropwise.garden:9095` | Kafka broker bootstrap servers |
+| `KAFKA_TOPIC` | `iot-sensors` | Backward-compatible alias for the sensor topic |
+| `KAFKA_SENSOR_TOPIC` | `iot-sensors` | Sensor telemetry Kafka topic |
+| `KAFKA_DEVICE_STATUS_TOPIC` | `iot-device-status` | Device availability Kafka topic |
+| `KAFKA_LOGS_TOPIC` | `iot-logs` | Log/event Kafka topic |
 | `KAFKA_GROUP_ID` | `c3-dashboard-group` | Consumer group name |
 | `C2_API_URL` | `http://localhost:8000` | C2's FastAPI base URL |
 | `AUTH_MODE` | `mock` | `mock` or `keycloak` |
@@ -248,9 +262,9 @@ React frontend
 
 ### C1 — Device & Edge Systems
 
-- **Connection**: Kafka consumer on topic `iot-sensors`
-- **Broker**: `kafka.cropwise.garden:9094`
-- **Message format**: One JSON message per sensor per zone
+- **Connection**: Kafka consumer on topics `iot-sensors`, `iot-device-status`, and `iot-logs`
+- **Broker**: `kafka.cropwise.garden:9095`
+- **Message format**: Sensor telemetry, device availability, and bridge log events
 - **Our consumer group**: `c3-dashboard-group`
 
 ### C2 — Data & Intelligence

@@ -9,19 +9,34 @@ from aiokafka import AIOKafkaConsumer
 from aiokafka.errors import KafkaConnectionError
 from pydantic import ValidationError
 from app.config.settings import settings
-from app.models.sensor import KafkaMessage
+from app.models.sensor import DeviceStatusMessage, KafkaMessage, LogMessage
 
 log = logging.getLogger(__name__)
 
 # Latest aggregated state per zone — what the frontend polls/subscribes to
 zone_states: dict = {}
 
+# Latest device connectivity status per zone.
+zone_device_statuses: dict = {}
+
+# Rolling recent log events for dashboard inspection.
+recent_logs: deque = deque(maxlen=100)
+
 # Rolling history: zone_history["zone1"]["soil_moisture"] = deque of last 30 readings
 # Each reading: {"value": float, "unit": str, "ts": int}
 zone_history: dict = {}
 
 # Connection status — exposed via /health for debugging
-kafka_status: dict = {"connected": False, "error": None, "messages_received": 0}
+kafka_status: dict = {
+    "connected": False,
+    "error": None,
+    "messages_received": 0,
+    "topics": {
+        settings.kafka_sensor_topic: 0,
+        settings.kafka_device_status_topic: 0,
+        settings.kafka_logs_topic: 0,
+    },
+}
 
 _consumer_task: asyncio.Task | None = None
 _shutdown = False
@@ -35,7 +50,10 @@ async def start_kafka():
     global _consumer_task, _shutdown
     _shutdown = False
     _consumer_task = asyncio.create_task(_run_with_reconnect())
-    print(f"[Kafka] Consumer task started — broker={settings.kafka_broker} topic={settings.kafka_topic}")
+    print(
+        "[Kafka] Consumer task started — "
+        f"broker={settings.kafka_broker} topics={','.join(settings.kafka_topics)}"
+    )
 
 
 async def stop_kafka():
@@ -55,7 +73,7 @@ async def _run_with_reconnect():
     delay = _RECONNECT_BASE_DELAY
     while not _shutdown:
         consumer = AIOKafkaConsumer(
-            settings.kafka_topic,
+            *settings.kafka_topics,
             bootstrap_servers=settings.kafka_broker,
             group_id=settings.kafka_group_id,
             value_deserializer=lambda m: m,   # raw bytes; we validate below
@@ -65,7 +83,10 @@ async def _run_with_reconnect():
             await consumer.start()
             kafka_status["connected"] = True
             kafka_status["error"] = None
-            print(f"[Kafka] Connected — broker={settings.kafka_broker} topic={settings.kafka_topic}")
+            print(
+                "[Kafka] Connected — "
+                f"broker={settings.kafka_broker} topics={','.join(settings.kafka_topics)}"
+            )
             delay = _RECONNECT_BASE_DELAY
             await _consume_loop(consumer)
         except asyncio.CancelledError:
@@ -98,7 +119,7 @@ async def _consume_loop(consumer: AIOKafkaConsumer):
     async for message in consumer:
         if _shutdown:
             break
-        _process_message(message.value)
+        _process_message(message.value, message.topic)
 
 
 def _update_state(raw: bytes) -> str | None:
@@ -147,11 +168,77 @@ def _update_state(raw: bytes) -> str | None:
     return zone
 
 
-def _process_message(raw: bytes):
-    """Called from the async consume loop — updates state then fires async post-processing."""
-    zone = _update_state(raw)
-    if zone:
-        asyncio.create_task(_post_process(zone))
+def _update_device_status(raw: bytes) -> str | None:
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        log.warning(f"[Kafka] Malformed device status message — {exc}")
+        return None
+
+    try:
+        msg = DeviceStatusMessage(**data)
+    except ValidationError as exc:
+        log.warning(f"[Kafka] Invalid device status schema — {exc.error_count()} error(s): {data}")
+        return None
+
+    zone_device_statuses[msg.zone] = {
+        "zone": msg.zone,
+        "status": msg.status,
+        "ts": msg.ts,
+        "last_updated": datetime.fromtimestamp(msg.ts / 1000, tz=timezone.utc).isoformat(),
+    }
+    kafka_status["messages_received"] += 1
+    kafka_status["topics"][settings.kafka_device_status_topic] += 1
+    return msg.zone
+
+
+def _append_log_event(raw: bytes) -> dict | None:
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        log.warning(f"[Kafka] Malformed log message — {exc}")
+        return None
+
+    if "ts" not in data:
+        data["ts"] = int(datetime.now(tz=timezone.utc).timestamp())
+
+    try:
+        msg = LogMessage(**data)
+    except ValidationError as exc:
+        log.warning(f"[Kafka] Invalid log schema — {exc.error_count()} error(s): {data}")
+        return None
+
+    event = msg.model_dump()
+    recent_logs.appendleft(event)
+    kafka_status["messages_received"] += 1
+    kafka_status["topics"][settings.kafka_logs_topic] += 1
+    return event
+
+
+def _process_message(raw: bytes, topic: str | None = None):
+    """Called from the async consume loop — dispatches by Kafka topic."""
+    resolved_topic = topic or settings.kafka_sensor_topic
+
+    if resolved_topic == settings.kafka_sensor_topic:
+        zone = _update_state(raw)
+        if zone:
+            kafka_status["topics"][settings.kafka_sensor_topic] += 1
+            asyncio.create_task(_post_process(zone))
+        return
+
+    if resolved_topic == settings.kafka_device_status_topic:
+        zone = _update_device_status(raw)
+        if zone:
+            asyncio.create_task(_post_process_device_status(zone))
+        return
+
+    if resolved_topic == settings.kafka_logs_topic:
+        event = _append_log_event(raw)
+        if event:
+            asyncio.create_task(_post_process_log_event(event))
+        return
+
+    log.warning(f"[Kafka] Ignoring message from unexpected topic '{resolved_topic}'")
 
 
 async def _post_process(zone: str):
@@ -167,6 +254,35 @@ async def _post_process(zone: str):
         await evaluate_zone_rules(state)
     except Exception as exc:
         log.error(f"[Alerts] Rule evaluation error: {exc}")
+
+
+async def _post_process_device_status(zone: str):
+    status = zone_device_statuses.get(zone)
+    if not status:
+        return
+
+    from app.services.socket_service import broadcast_device_status_update
+    await broadcast_device_status_update(status)
+
+
+async def _post_process_log_event(event: dict):
+    from app.services.socket_service import broadcast_log_event
+    await broadcast_log_event(event)
+
+
+def get_device_statuses(zone: str | None = None) -> dict | list[dict] | None:
+    """Return current device status snapshots."""
+    if zone is not None:
+        return zone_device_statuses.get(zone)
+    return list(zone_device_statuses.values())
+
+
+def get_recent_logs(zone: str | None = None, limit: int = 100) -> list[dict]:
+    """Return recent log events, optionally filtered by zone."""
+    events = list(recent_logs)
+    if zone is not None:
+        events = [event for event in events if event.get("zone") == zone]
+    return events[:limit]
 
 
 def get_zone_history(zone: str, sensor: str | None = None, limit: int = 30) -> dict:

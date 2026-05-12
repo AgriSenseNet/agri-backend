@@ -35,6 +35,26 @@ class TestSensorAPI:
         assert response.headers["content-type"].startswith("application/json")
 
 
+class TestDeviceAPI:
+    def test_get_devices_returns_list(self, client):
+        response = client.get("/api/devices/")
+        assert response.status_code == 200
+        data = response.json()
+        assert "count" in data
+        assert "devices" in data
+        assert isinstance(data["devices"], list)
+
+
+class TestLogsAPI:
+    def test_get_logs_returns_list(self, client):
+        response = client.get("/api/logs/")
+        assert response.status_code == 200
+        data = response.json()
+        assert "count" in data
+        assert "events" in data
+        assert isinstance(data["events"], list)
+
+
 class TestIrrigationAPI:
     def test_get_zones(self, client):
         response = client.get("/api/irrigation/zones")
@@ -74,7 +94,7 @@ class TestAlertsAPI:
 
 class TestStatusCodes:
     def test_200_for_valid_routes(self, client):
-        for path in ["/health", "/api/sensors/", "/api/irrigation/zones"]:
+        for path in ["/health", "/api/sensors/", "/api/devices/", "/api/logs/", "/api/irrigation/zones"]:
             assert client.get(path).status_code == 200
 
     def test_404_for_invalid_routes(self, client):

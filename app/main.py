@@ -3,8 +3,8 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.services.socket_service import socket_app
 from prometheus_fastapi_instrumentator import Instrumentator
-from app.services.kafka_consumer import start_kafka, stop_kafka
-from app.routes import sensors, irrigation, analytics, weather, alerts, growth, water_stress, satellite
+from app.services.kafka_consumer import kafka_status, start_kafka, stop_kafka
+from app.routes import alerts, analytics, devices, growth, irrigation, logs, satellite, sensors, water_stress, weather
 import os
 
 
@@ -43,10 +43,11 @@ app.add_middleware (
 
 @app.get("/health")
 async def health_check():
-    from app.services.kafka_consumer import kafka_status
     return {"status": "ok", "kafka": kafka_status}
 
 app.include_router(sensors.router)
+app.include_router(devices.router)
+app.include_router(logs.router)
 app.include_router(irrigation.router)
 app.include_router(analytics.router)
 app.include_router(weather.router)

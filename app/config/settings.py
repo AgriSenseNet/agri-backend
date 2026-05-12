@@ -49,11 +49,22 @@ class Settings(BaseSettings):       #Settings class definition using Pydantic's 
     kafka_broker: str = DEFAULT_KAFKA_BROKER #Default values used if .env does not override them
     kafka_bootstrap_servers: str | None = None
     kafka_topic: str = "iot-sensors"
+    kafka_sensor_topic: str = "iot-sensors"
+    kafka_device_status_topic: str = "iot-device-status"
+    kafka_logs_topic: str = "iot-logs"
     kafka_group_id: str = "c3-dashboard-group"
     mqtt_broker: str = DEFAULT_MQTT_BROKER
     mqtt_broker_url: str | None = None
     c2_api_url: str = "http://localhost:8000"
     auth_mode: str = "mock"
+
+    @property
+    def kafka_topics(self) -> tuple[str, str, str]:
+        return (
+            self.kafka_sensor_topic or self.kafka_topic,
+            self.kafka_device_status_topic,
+            self.kafka_logs_topic,
+        )
 
     class Config:
         env_file = ".env"           #loads variables from .env file
@@ -61,6 +72,9 @@ class Settings(BaseSettings):       #Settings class definition using Pydantic's 
 
 #singleton instance of the settings
 settings = Settings()
+
+if settings.kafka_topic and settings.kafka_sensor_topic == "iot-sensors":
+    settings.kafka_sensor_topic = settings.kafka_topic
 
 # Prefer explicit bootstrap server config from GitOps/K8s secret mapping.
 if settings.kafka_bootstrap_servers:
