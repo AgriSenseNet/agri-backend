@@ -79,6 +79,16 @@ class TestIrrigationIntegration:
         mock_publish.assert_called_once()
 
     @pytest.mark.asyncio
+    @patch("app.routes.irrigation.publish_actuator_command")
+    async def test_toggle_irrigation_when_mqtt_fails(self, mock_publish, async_client):
+        mock_publish.side_effect = Exception("Broker unavailable")
+        response = await async_client.post("/api/irrigation/trigger", json={"zone_id": 1})
+        assert response.status_code == 200
+        payload = response.json()
+        assert payload["actuator"]["published"] is False
+        assert "error" in payload["actuator"]
+
+    @pytest.mark.asyncio
     async def test_toggle_nonexistent_zone(self, async_client):
         response = await async_client.post(
             "/api/irrigation/trigger",

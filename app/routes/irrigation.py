@@ -1,3 +1,5 @@
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException
 # APIRouter -> lets us create grouped routes.
 # Depends -> used for authentication.
@@ -16,6 +18,7 @@ from app.services.alert_service import create_alert
 from app.services.mqtt_service import publish_actuator_command
 
 router = APIRouter(prefix="/api/irrigation", tags=["Irrigation"])
+log = logging.getLogger(__name__)
 #grouped routes related to irrigation. All routes here will start with /api/irrigation and in docs they appear under the tag "Irrigation".
 
 # In-memory mock zones (sufficient for backend demo + tests)
@@ -55,7 +58,14 @@ async def trigger_irrigation(
             _ZONES[idx] = updated
             payload = {"zone": updated.model_dump()}
             pump_data = 1 if new_status == "active" else 0
-            await publish_actuator_command(updated.id, pump_data)
+            mqtt_ok = True
+            mqtt_error = None
+            try:
+                await publish_actuator_command(updated.id, pump_data)
+            except Exception as exc:
+                mqtt_ok = False
+                mqtt_error = str(exc)
+                log.error("Failed to publish MQTT actuator command for zone %s: %s", updated.id, exc)
             await broadcast_irrigation_update(payload)
             await create_alert(
                 type="irrigation_change",
@@ -63,6 +73,16 @@ async def trigger_irrigation(
                 message=f"Irrigation {new_status} for zone {updated.id} (duration: {updated.duration}m).",
                 zone=f"zone{updated.id}",
             )
+            if not mqtt_ok:
+                await create_alert(
+                    type="irrigation_actuator_error",
+                    severity="high",
+                    message=f"Irrigation updated for zone {updated.id}, but actuator publish failed.",
+                    zone=f"zone{updated.id}",
+                )
+                payload["actuator"] = {"published": False, "error": mqtt_error}
+            else:
+                payload["actuator"] = {"published": True}
             return payload
     raise HTTPException(status_code=404, detail=f"Zone {req.zone_id} not found")
 
