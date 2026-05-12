@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import threading
 from dataclasses import dataclass
 from urllib.parse import urlparse
@@ -9,9 +8,6 @@ from urllib.parse import urlparse
 import paho.mqtt.client as mqtt
 
 from app.config.settings import settings
-
-
-MQTT_TOPIC = "iot-actuators"
 
 
 @dataclass(frozen=True)
@@ -71,8 +67,9 @@ def _publish_actuator_command_sync(zone_id: int, data: int) -> None:
             f"MQTT connection timeout after 10s — broker={broker.host}:{broker.port}"
         )
 
-    payload = json.dumps({"zone": f"zone{zone_id}/actuators/pump", "data": data})
-    msg_info = client.publish(MQTT_TOPIC, payload)
+    payload = str(data)
+    topic = f"zone{zone_id}/actuators/pump"
+    msg_info = client.publish(topic, payload)
     msg_info.wait_for_publish(timeout=5)
 
     client.disconnect()
