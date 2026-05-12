@@ -60,6 +60,30 @@ class LogMessage(BaseModel):
         return value
 
 
+class NetworkMessage(BaseModel):
+    """Matches one Kafka message from the iot-network topic."""
+    zone: str
+    metric: str
+    value: float
+    unit: str
+    ts: int  # Unix timestamp in milliseconds
+
+    @field_validator("zone", "metric", "unit")
+    @classmethod
+    def must_not_be_empty(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("must not be empty")
+        return v
+
+    @field_validator("metric")
+    @classmethod
+    def validate_metric(cls, v: str) -> str:
+        allowed = {"gprs_signal_dbm", "wifi_signal_dbm"}
+        if v not in allowed:
+            raise ValueError(f"metric must be one of {allowed}")
+        return v
+
+
 class ZoneState(BaseModel):
     """
     Aggregated state of all sensors in one zone.

@@ -15,7 +15,7 @@ socket_app = socketio.ASGIApp(sio)  #Wrap the server with ASGI server
 async def connect(sid, environ):
     print(f"[Socket.IO] Client connected: {sid}")
     # Send current realtime snapshots on connect.
-    from app.services.kafka_consumer import recent_logs, zone_device_statuses, zone_states
+    from app.services.kafka_consumer import recent_logs, zone_device_statuses, zone_states, zone_network_states
 
     if zone_states:
         await sio.emit("sensor:snapshot", zone_states, to=sid)
@@ -23,6 +23,8 @@ async def connect(sid, environ):
         await sio.emit("device-status:snapshot", zone_device_statuses, to=sid)
     if recent_logs:
         await sio.emit("log:snapshot", list(recent_logs), to=sid)
+    if zone_network_states:
+        await sio.emit("network:snapshot", zone_network_states, to=sid)
  
  
 @sio.event
@@ -53,3 +55,8 @@ async def broadcast_alert_new(alert: dict):
 async def broadcast_irrigation_update(payload: dict):
     """Broadcast irrigation zone updates to all clients."""
     await sio.emit("irrigation:update", payload)
+
+
+async def broadcast_network_update(network_data: dict):
+    """Send an updated zone network state to ALL connected clients."""
+    await sio.emit("network:update", network_data)

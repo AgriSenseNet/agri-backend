@@ -52,6 +52,7 @@ class Settings(BaseSettings):       #Settings class definition using Pydantic's 
     kafka_sensor_topic: str = "iot-sensors"
     kafka_device_status_topic: str = "iot-device-status"
     kafka_logs_topic: str = "iot-logs"
+    kafka_network_topic: str = "iot-network"
     kafka_group_id: str = "c3-dashboard-group"
     mqtt_broker: str = DEFAULT_MQTT_BROKER
     mqtt_broker_url: str | None = None
@@ -59,11 +60,12 @@ class Settings(BaseSettings):       #Settings class definition using Pydantic's 
     auth_mode: str = "mock"
 
     @property
-    def kafka_topics(self) -> tuple[str, str, str]:
+    def kafka_topics(self) -> tuple[str, str, str, str]:
         return (
             self.kafka_sensor_topic or self.kafka_topic,
             self.kafka_device_status_topic,
             self.kafka_logs_topic,
+            self.kafka_network_topic,
         )
 
     # InfluxDB

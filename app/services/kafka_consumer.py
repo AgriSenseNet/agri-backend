@@ -9,7 +9,7 @@ from aiokafka import AIOKafkaConsumer
 from aiokafka.errors import KafkaConnectionError
 from pydantic import ValidationError
 from app.config.settings import settings
-from app.models.sensor import DeviceStatusMessage, KafkaMessage, LogMessage
+from app.models.sensor import DeviceStatusMessage, KafkaMessage, LogMessage, NetworkMessage
 
 log = logging.getLogger(__name__)
 
@@ -21,6 +21,9 @@ zone_device_statuses: dict = {}
 
 # Rolling recent log events for dashboard inspection.
 recent_logs: deque = deque(maxlen=100)
+
+# Latest network signal state per zone — keyed by zone name.
+zone_network_states: dict = {}
 
 # Rolling history: zone_history["zone1"]["soil_moisture"] = deque of last 30 readings
 # Each reading: {"value": float, "unit": str, "ts": int}
@@ -35,6 +38,7 @@ kafka_status: dict = {
         settings.kafka_sensor_topic: 0,
         settings.kafka_device_status_topic: 0,
         settings.kafka_logs_topic: 0,
+        settings.kafka_network_topic: 0,
     },
 }
 
@@ -246,6 +250,36 @@ def _append_log_event(raw: bytes) -> dict | None:
     return event
 
 
+def _update_network_state(raw: bytes) -> str | None:
+    """Parse and store a network signal message from the iot-network topic."""
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        log.warning(f"[Kafka] Malformed network message — {exc}")
+        return None
+
+    try:
+        msg = NetworkMessage(**data)
+    except ValidationError as exc:
+        log.warning(f"[Kafka] Invalid network message schema — {exc.error_count()} error(s): {data}")
+        return None
+
+    zone = msg.zone
+    if zone not in zone_network_states:
+        zone_network_states[zone] = {"zone": zone}
+
+    zone_network_states[zone][msg.metric] = msg.value
+    zone_network_states[zone]["unit"] = msg.unit
+    zone_network_states[zone]["ts"] = msg.ts
+    zone_network_states[zone]["last_updated"] = datetime.fromtimestamp(
+        msg.ts / 1000, tz=timezone.utc
+    ).isoformat()
+
+    kafka_status["messages_received"] += 1
+    print(f"[Kafka] {zone}/{msg.metric} = {msg.value} {msg.unit}")
+    return zone
+
+
 def _process_message(raw: bytes, topic: str | None = None):
     """Called from the async consume loop — dispatches by Kafka topic."""
     resolved_topic = topic or settings.kafka_sensor_topic
@@ -267,6 +301,13 @@ def _process_message(raw: bytes, topic: str | None = None):
         event = _append_log_event(raw)
         if event:
             asyncio.create_task(_post_process_log_event(event))
+        return
+
+    if resolved_topic == settings.kafka_network_topic:
+        zone = _update_network_state(raw)
+        if zone:
+            kafka_status["topics"][settings.kafka_network_topic] += 1
+            asyncio.create_task(_post_process_network(zone))
         return
 
     log.warning(f"[Kafka] Ignoring message from unexpected topic '{resolved_topic}'")
@@ -299,6 +340,14 @@ async def _post_process_device_status(zone: str):
 async def _post_process_log_event(event: dict):
     from app.services.socket_service import broadcast_log_event
     await broadcast_log_event(event)
+
+
+async def _post_process_network(zone: str):
+    state = zone_network_states.get(zone)
+    if not state:
+        return
+    from app.services.socket_service import broadcast_network_update
+    await broadcast_network_update(state)
 
 
 def get_device_statuses(zone: str | None = None) -> dict | list[dict] | None:
