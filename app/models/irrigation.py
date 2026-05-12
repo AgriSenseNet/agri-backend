@@ -16,3 +16,4 @@ class TriggerRequest(BaseModel):        #this represents what the frontend sends
     # Optional fields accepted for client compatibility (web/mobile)
     action: str | None = None
     reason: str | None = None
+    duration: int | None = None         # minutes; overrides zone default when provided

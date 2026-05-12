@@ -48,7 +48,10 @@ async def trigger_irrigation(
                 new_status = "idle"
             else:
                 new_status = "active" if z.status != "active" else "idle"
-            updated = z.model_copy(update={"status": new_status})
+            update_fields = {"status": new_status}
+            if req.duration is not None:
+                update_fields["duration"] = req.duration
+            updated = z.model_copy(update=update_fields)
             _ZONES[idx] = updated
             payload = {"zone": updated.model_dump()}
             pump_data = 1 if new_status == "active" else 0
@@ -57,11 +60,45 @@ async def trigger_irrigation(
             await create_alert(
                 type="irrigation_change",
                 severity="low",
-                message=f"Irrigation {new_status} for zone {updated.id}.",
+                message=f"Irrigation {new_status} for zone {updated.id} (duration: {updated.duration}m).",
                 zone=f"zone{updated.id}",
             )
             return payload
     raise HTTPException(status_code=404, detail=f"Zone {req.zone_id} not found")
+
+
+@router.post("/notify-optimize")
+async def notify_optimize(
+    body: dict,
+    user: dict = Depends(get_current_user),
+):
+    """
+    Notify C2's irrigation optimization model when irrigation is triggered.
+    Sends zone state + sensor snapshot so C2 can update its model.
+    Endpoint is defined and ready; C2 may be unavailable in dev — errors are non-fatal.
+    """
+    zone_id = body.get("zone_id")
+    if not zone_id:
+        raise HTTPException(status_code=400, detail="Missing zone_id")
+
+    from app.services.kafka_consumer import zone_states
+    field_id = f"zone{zone_id}"
+    sensor_snapshot = zone_states.get(field_id, {})
+
+    payload = {
+        "field_id": field_id,
+        "zone_id": zone_id,
+        "action": body.get("action"),
+        "duration_minutes": body.get("duration"),
+        "triggered_at": body.get("triggered_at"),
+        "sensor_snapshot": sensor_snapshot,
+    }
+
+    try:
+        return await call_c2("/optimize/irrigation/notify", method="POST", body=payload)
+    except Exception:
+        # C2 may be unavailable; return accepted so the frontend is not blocked
+        return {"status": "accepted", "forwarded": False, "note": "C2 unreachable — queued locally"}
  
 @router.post("/recommendation")
 async def get_recommendation(

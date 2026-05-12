@@ -58,6 +58,7 @@ class Settings(BaseSettings):       #Settings class definition using Pydantic's 
     c2_api_url: str = "http://localhost:8000"
     auth_mode: str = "mock"
 
+<<<<<<< HEAD
     @property
     def kafka_topics(self) -> tuple[str, str, str]:
         return (
@@ -65,6 +66,13 @@ class Settings(BaseSettings):       #Settings class definition using Pydantic's 
             self.kafka_device_status_topic,
             self.kafka_logs_topic,
         )
+=======
+    # InfluxDB
+    influxdb_url: str = "https://influxdb.cropwise.garden"
+    influxdb_token: str = "my-super-secret-auth-token"
+    influxdb_org: str = "smart_agri"
+    influxdb_bucket: str = "sensor_data"
+>>>>>>> 958099d (minor changes)
 
     class Config:
         env_file = ".env"           #loads variables from .env file
